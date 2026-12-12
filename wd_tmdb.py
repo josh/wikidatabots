@@ -108,6 +108,33 @@ _WD_PID_LABEL: dict[_TMDB_ID_PID, str] = {
     "P4985": "TMDb person ID",
 }
 
+_NOT_DEPRECATED_QUERY = """
+SELECT ?statement ?id WHERE {
+  ?statement ps:P0000 ?id.
+  ?statement wikibase:rank ?rank.
+  FILTER(?rank != wikibase:DeprecatedRank)
+  FILTER(xsd:integer(?id))
+}
+"""
+
+_NOT_DEPRECATED_QUERY_SCHEMA = pl.Schema({"statement": pl.Utf8, "id": pl.UInt32})
+
+
+def _tmdb_ids_in_use(wd_pid: _TMDB_ID_PID) -> pl.LazyFrame:
+    query = _NOT_DEPRECATED_QUERY.replace("P0000", wd_pid)
+    return (
+        sparql(query, schema=_NOT_DEPRECATED_QUERY_SCHEMA)
+        .select(pl.col("id").alias("tmdb_id"))
+        .unique()
+    )
+
+
+def _unclaimed_tmdb_ids(df: pl.LazyFrame, wd_pid: _TMDB_ID_PID) -> pl.LazyFrame:
+    return df.filter(pl.col("tmdb_id").is_unique()).join(
+        _tmdb_ids_in_use(wd_pid), on="tmdb_id", how="anti", maintain_order="left"
+    )
+
+
 _MOVIE_IMDB_QUERY_1 = """
 SELECT DISTINCT ?item ?imdb_id ?tmdb_id WHERE {
   ?item wdt:P345 ?imdb_id.
@@ -274,6 +301,7 @@ def find_tmdb_ids_via_imdb_id(tmdb_type: TMDB_TYPE) -> pl.LazyFrame:
         )
         .select(["item", "tmdb_id"])
         .drop_nulls()
+        .pipe(_unclaimed_tmdb_ids, wd_pid)
         .select(rdf_statement)
     )
 
@@ -359,18 +387,9 @@ def find_tmdb_ids_via_tvdb_id(tmdb_type: Literal["tv"]) -> pl.LazyFrame:
         )
         .select(["item", "tmdb_id"])
         .drop_nulls()
+        .pipe(_unclaimed_tmdb_ids, wd_pid)
         .select(rdf_statement)
     )
-
-
-_NOT_DEPRECATED_QUERY = """
-SELECT ?statement ?id WHERE {
-  ?statement ps:P0000 ?id.
-  ?statement wikibase:rank ?rank.
-  FILTER(?rank != wikibase:DeprecatedRank)
-  FILTER(xsd:integer(?id))
-}
-"""
 
 
 def find_tmdb_ids_not_found(
@@ -388,7 +407,7 @@ def find_tmdb_ids_not_found(
     ).select("id", "date", "success")
 
     query = _NOT_DEPRECATED_QUERY.replace("P0000", _TMDB_TYPE_TO_WD_PID[tmdb_type])
-    df = sparql(query, schema=pl.Schema({"statement": pl.Utf8, "id": pl.UInt32}))
+    df = sparql(query, schema=_NOT_DEPRECATED_QUERY_SCHEMA)
 
     if tmdb_type == "movie":
         exists_expr = (
