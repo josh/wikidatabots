@@ -13,6 +13,7 @@ from polars.testing.parametric import series
 from polars_requests import (
     HTTP_REQUEST_DTYPE,
     HTTP_RESPONSE_DTYPE,
+    _retry_wait,
     prepare_request,
     request,
     response_text,
@@ -318,3 +319,22 @@ def test_response_text(responses: pl.Series) -> None:
     )
     assert df.collect_schema() == pl.Schema({"response_text": pl.Utf8})
     assert len(df) == len(responses)
+
+
+def test_retry_wait() -> None:
+    rate_limited = requests.Response()
+    rate_limited.status_code = 429
+    retry_after = requests.Response()
+    retry_after.status_code = 429
+    retry_after.headers["Retry-After"] = "90"
+
+    wait = _retry_wait()
+    wait.send(None)
+    assert wait.send(requests.ConnectionError()) == 1.0
+    assert wait.send(requests.HTTPError(response=rate_limited)) == 60.0
+    assert wait.send(requests.HTTPError(response=retry_after)) == 120.0
+    assert wait.send(requests.HTTPError(response=retry_after)) == 240.0
+
+    wait = _retry_wait()
+    wait.send(None)
+    assert wait.send(requests.HTTPError(response=retry_after)) == 90.0

@@ -1,5 +1,5 @@
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from functools import partial
 from typing import ParamSpec, TypedDict, TypeVar
 from warnings import warn
@@ -74,14 +74,31 @@ T = TypeVar("T")
 P = ParamSpec("P")
 
 
+def _retry_wait() -> Generator[float, Exception | None, None]:
+    error = yield 0.0
+    n = 0
+    while True:
+        wait = float(2**n)
+        response = getattr(error, "response", None)
+        if response is not None and response.status_code in (429, 503):
+            try:
+                retry_after = float(response.headers.get("Retry-After", 0))
+            except ValueError:
+                retry_after = 0.0
+            wait = max(30.0 * 2**n, retry_after)
+        n += 1
+        error = yield wait
+
+
 def _decorate_backoff[**P, T](fn: Callable[P, T], max_retries: int) -> Callable[P, T]:
     assert max_retries <= 12, "Too many retries"
     if max_retries:
         return backoff.on_exception(
-            backoff.expo,
+            _retry_wait,
             _requests.exceptions.RequestException,
             max_tries=max_retries,
             max_time=300,
+            jitter=None,
         )(fn)
     else:
         return fn
