@@ -1,5 +1,4 @@
-__pycache__/
-.*_cache/
+/wikidatabots-tmdb
+/wikidatabots-opencritic
 *.parquet
-/.hypothesis/
-/.venv/
+*.ttl
