@@ -97,8 +97,7 @@ func fetchOnce(ctx context.Context, method, rawURL string, form url.Values, acce
 	if stalled.Load() {
 		return nil, fmt.Errorf("no data for %s", idle)
 	}
-	var ue *url.Error
-	if errors.As(err, &ue) {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
 		err = ue.Err
 	}
 	return nil, err
